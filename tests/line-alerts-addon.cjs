@@ -19,7 +19,7 @@ const dateFormat=(date,tz,pattern)=>{
   throw Error('bad pattern '+pattern);
 };
 const sandbox={Date,Set,Number,String,Array,Object,Math,JSON,console,
-  Utilities:{formatDate:dateFormat,computeDigest:()=>Array(32).fill(171)}};
+  Utilities:{formatDate:dateFormat,DigestAlgorithm:{SHA_256:'SHA_256'},computeDigest:()=>Array(32).fill(171)}};
 vm.runInNewContext(src,sandbox);
 assert.equal(sandbox.t4mlParse_('2026-11-12 16:30:40'),Date.parse('2026-11-12T16:30:40+07:00'));
 const mockLog=[

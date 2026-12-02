@@ -957,6 +957,47 @@ function postDevice_(e) {
   return {ok:true,receivedAt:tzNow_()};
 }
 function doPost(e) {
+  if(e&&e.parameter&&e.parameter.t4m_form_rpc==='1')return formRpcPost_(e);
   try{return json_(postDevice_(e));}
   catch(err){console.error('Time4Med device',String(err));return json_({ok:false,error:String(err.message||err)});}
+}
+/** Cross-origin form transport used by existing GitHub Pages. No secrets in
+ * URL, no dynamic function lookup. The same session/role checks used by the
+ * Apps Script native UI remain authoritative in each called method.
+ */
+function formRpcDispatch_(method,args){
+  const routes={
+    requestOtp:[requestOtp,1],verifyOtp:[verifyOtp,2],bootstrap:[bootstrap,1],
+    saveMedicine:[saveMedicine,2],disableMedicine:[disableMedicine,2],
+    saveUser:[saveUser,2],readImage:[readImage,2],testLine:[testLine,1],
+    logout:[logout,1],startDemo:[startDemo,2],getDemoStatus:[getDemoStatus,1],
+    cancelDemo:[cancelDemo,1],getDemoPreview:[getDemoPreview,2],
+    getLineReadiness:[getLineReadiness,1],saveLineRecipient:[saveLineRecipient,2],
+    getSystemReadiness:[getSystemReadiness,1]
+  };
+  assert_(Object.prototype.hasOwnProperty.call(routes,method),'RPC_METHOD_DENIED');
+  const route=routes[method];
+  assert_(Array.isArray(args)&&args.length===route[1],'RPC_ARGS_INVALID');
+  return route[0](...args);
+}
+function formRpcPost_(e){
+  const p=e.parameter||{},channel=str_(p.t4m_channel),id=Number(p.t4m_id);
+  // Invalid envelope cannot be used to inject HTML or run a method.
+  if(!/^[a-f0-9]{48}$/.test(channel)||!Number.isSafeInteger(id)||id<1)
+    return HtmlService.createHtmlOutput('Invalid Time4Med RPC envelope');
+  const reply={app:'time4med-form-rpc',channel,id,ok:false};
+  try{
+    const raw=String(p.t4m_args||'');
+    assert_(raw.length<=100000,'RPC_ARGS_INVALID');
+    reply.value=formRpcDispatch_(str_(p.t4m_method),JSON.parse(raw));
+    reply.ok=true;
+  }catch(err){
+    reply.error=String(err.message||err).slice(0,250);
+  }
+  // Escape script-closing sequences and JS line separators in all returned data.
+  const safe=JSON.stringify(reply).replace(/</g,'\\u003c').replace(/>/g,'\\u003e')
+    .replace(/&/g,'\\u0026').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+  return HtmlService.createHtmlOutput('<!doctype html><meta charset="utf-8"><script>window.top.postMessage('+safe+
+    ',"https://n4-p4t.github.io");</'+'script>')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }

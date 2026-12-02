@@ -21,15 +21,16 @@ async function main(){
    }
    return route.abort();
   });
-  await page.goto(GH+'/Time4Med/test-v021/',{waitUntil:'domcontentloaded'});
+  await page.goto(GH+'/Time4Med/modern-preview/',{waitUntil:'domcontentloaded'});
   await page.waitForSelector('#gasDirectFallback:visible',{timeout:35000});
-  assert.equal(urls.length,5,'All 5 distinct Google account routing hints attempted');
+  assert.equal(urls.length,1,'Only the harmless Form RPC probe is attempted before fallback');
+  assert.equal(await page.locator('#gasOtpRequest button').isEnabled(),false);
   assert.equal(await page.locator('#gasFallbackNote').isVisible(),true);
   const direct=await page.locator('#gasDirectFallback').getAttribute('href');
   assert.match(direct,/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/);
   assert.equal(await page.locator('#gasDirectFallback').getAttribute('target'),'_blank');
   assert.deepEqual(errors,[]);
-  console.log('PASS: all Google bridge attempts 404, safe direct Apps Script UI fallback shown');
+  console.log('PASS: failed Form RPC probe, safe direct Apps Script UI fallback shown');
  }finally{await browser.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
