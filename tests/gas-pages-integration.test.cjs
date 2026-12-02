@@ -34,7 +34,7 @@ function mockForm(request){
   else if(k==='logout')value=true;
   else throw Error('not mocked: '+k);
   const reply={app:'time4med-form-rpc',channel,id,ok:true,value};
-  return '<!doctype html><script>window.top.postMessage('+JSON.stringify(reply).replace(/</g,'\\u003c')+',"https://n4-p4t.github.io");</'+'script>';
+  return '<!doctype html><meta charset="utf-8"><script>window.top.postMessage('+JSON.stringify(reply).replace(/</g,'\\u003c')+',"https://n4-p4t.github.io");</'+'script>';
 }
 async function main(){
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
@@ -44,7 +44,7 @@ async function main(){
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url());
    if(u.origin===GAS&&u.pathname.endsWith('/exec'))
-     return route.fulfill({status:200,contentType:'text/html',body:mockForm(route.request())});
+     return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:mockForm(route.request())});
    if(u.origin===GH&&u.pathname.startsWith('/Time4Med/')){
     const relative=u.pathname.slice('/Time4Med/'.length);
     const local=path.resolve(root,(!relative||relative.endsWith('/'))?relative+'index.html':relative);
@@ -107,7 +107,7 @@ async function main(){
     await mobile.route('**/*',route=>{
       const u=new URL(route.request().url());
       if(u.origin===GAS && u.pathname.endsWith('/exec'))
-        return route.fulfill({status:200,contentType:'text/html',body:mockForm(route.request())});
+        return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:mockForm(route.request())});
       if(u.origin===GH && u.pathname.startsWith('/Time4Med/')){
         const relative=u.pathname.slice('/Time4Med/'.length);
         const local=path.resolve(root,(!relative||relative.endsWith('/'))?relative+'index.html':relative);

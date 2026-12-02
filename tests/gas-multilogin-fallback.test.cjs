@@ -9,7 +9,7 @@ function mockForm(request){
   assert.equal(p.get('t4m_method'),'logout');
   assert.equal(p.get('t4m_args'),'[null]');
   const result={app:'time4med-form-rpc',channel:p.get('t4m_channel'),id:Number(p.get('t4m_id')),ok:true,value:true};
-  return '<!doctype html><script>window.top.postMessage('+JSON.stringify(result)+',"https://n4-p4t.github.io");</'+'script>';
+  return '<!doctype html><meta charset="utf-8"><script>window.top.postMessage('+JSON.stringify(result)+',"https://n4-p4t.github.io");</'+'script>';
 }
 async function main(){
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
@@ -20,7 +20,7 @@ async function main(){
     const u=new URL(route.request().url());
     if(u.origin===GAS&&u.pathname.endsWith('/exec')){
       calls.push({method:route.request().method(),query:u.search});
-      return route.fulfill({status:200,contentType:'text/html',body:mockForm(route.request())});
+      return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:mockForm(route.request())});
     }
     if(u.origin===GH&&u.pathname.startsWith('/Time4Med/')){
       const rel=u.pathname.slice('/Time4Med/'.length),local=path.resolve(root,rel.endsWith('/')?rel+'index.html':rel);
