@@ -14,21 +14,27 @@ const data={
   backendVersion:'2026-11-03-readiness-1',
   serverTime:'2026-11-03 21:50:00'
 };
-function mockBridge(channel) {
-  const mock='<script>window.__calls=[];window.__data='+JSON.stringify(data)+';'+
-    'function run(ok,fail){return new Proxy({withSuccessHandler:f=>run(f,fail),withFailureHandler:f=>run(ok,f)},'+
-    '{get:(o,k)=>k in o?o[k]:(...a)=>{window.__calls.push(k);setTimeout(()=>{'+
-    'try{if(k==="requestOtp")ok({ok:true});'+
-    'else if(k==="verifyOtp")ok({token:"T".repeat(64)});'+
-    'else if(k==="bootstrap")ok(window.__data);'+
-    'else if(k==="saveMedicine"){window.__data.medicines.push({...a[1],id:"m2",meal:"ก่อนนอน",kind:"scheduled",active:true,demo:false});ok({ok:true});}'+
-    'else if(k==="getSystemReadiness")ok({readOnly:true,checkedAt:"2026-11-03 21:50:00",backendVersion:"2026-11-03-readiness-1",checklist:[{id:"realSchedules",passed:true,detail:"รายการยาจริง 1"},{id:"s3Online",passed:false,detail:"ยังไม่ออนไลน์"}],images:{storedInDriveCount:0},warning:"ยังไม่ยืนยันอุปกรณ์จริง"});'+
-    'else if(k==="testLine")ok({ok:true});else if(k==="logout")ok(true);'+
-    'else fail({message:"not mocked: "+k});}catch(e){fail({message:e.message})}},0)}})};'+
-    'window.google={script:{run:run(()=>{},()=>{})}};</script>';
-  return fs.readFileSync(path.join(root,'apps-script','Bridge.html'),'utf8')
-    .replace("'<?= channel ?>'",JSON.stringify(channel))
-    .replace('<script>',mock+'<script>');
+const calls=[];
+function mockForm(request){
+  const p=new URLSearchParams(request.postData()||''),channel=p.get('t4m_channel'),id=Number(p.get('t4m_id'));
+  assert.equal(request.method(),'POST');
+  assert.equal(p.get('t4m_form_rpc'),'1');
+  assert.match(channel,/^[a-f0-9]{48}$/);
+  const k=p.get('t4m_method'),a=JSON.parse(p.get('t4m_args'));
+  calls.push(k);
+  let value;
+  if(k==='requestOtp')value={ok:true};
+  else if(k==='verifyOtp')value={token:'T'.repeat(64)};
+  else if(k==='bootstrap')value=data;
+  else if(k==='saveMedicine'){
+    data.medicines.push({...a[1],id:'m2',meal:'ก่อนนอน',kind:'scheduled',active:true,demo:false});
+    value={ok:true};
+  }else if(k==='getSystemReadiness')value={readOnly:true,checkedAt:'2026-11-03 21:50:00',backendVersion:'2026-11-03-readiness-1',checklist:[{id:'realSchedules',passed:true,detail:'รายการยาจริง 1'},{id:'s3Online',passed:false,detail:'ยังไม่ออนไลน์'}],images:{storedInDriveCount:0},warning:'ยังไม่ยืนยันอุปกรณ์จริง'};
+  else if(k==='testLine')value={ok:true};
+  else if(k==='logout')value=true;
+  else throw Error('not mocked: '+k);
+  const reply={app:'time4med-form-rpc',channel,id,ok:true,value};
+  return '<!doctype html><meta charset="utf-8"><script>window.top.postMessage('+JSON.stringify(reply).replace(/</g,'\\u003c')+',"https://n4-p4t.github.io");</'+'script>';
 }
 async function main(){
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
@@ -38,7 +44,7 @@ async function main(){
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url());
    if(u.origin===GAS&&u.pathname.endsWith('/exec'))
-     return route.fulfill({status:200,contentType:'text/html',body:mockBridge(u.searchParams.get('channel'))});
+     return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:mockForm(route.request())});
    if(u.origin===GH&&u.pathname.startsWith('/Time4Med/')){
     const relative=u.pathname.slice('/Time4Med/'.length);
     const local=path.resolve(root,(!relative||relative.endsWith('/'))?relative+'index.html':relative);
@@ -50,7 +56,7 @@ async function main(){
    }
    unexpected.push(route.request().url());return route.abort();
   });
-  await page.goto(GH+'/Time4Med/test-v021/',{waitUntil:'domcontentloaded'});
+  await page.goto(GH+'/Time4Med/modern-preview/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('#gasConnectState')?.textContent==='เชื่อมต่อ Apps Script แล้ว',{timeout:15000});
   await page.locator('#gasEmail').fill('time4med.project@gmail.com');
   await page.locator('#gasOtpRequest button').click();
@@ -58,7 +64,7 @@ async function main(){
   await page.locator('#gasOtp').fill('123456');
   await page.locator('#gasOtpVerify button').click();
   await page.waitForSelector('.t21-kpi-value');
-  assert.deepEqual(await page.locator('.t4m-profile-role').allTextContents(),['แอดมิน (ADMIN)','แอดมิน (ADMIN)']);
+  assert.deepEqual(await page.locator('.t4m-profile-role').allTextContents(),['แอดมิน (ADMIN)']);
   assert.equal(await page.locator('.sidebar-navigation a[href="#admin"]').count(),1,'ADMIN menu is present only for verified admin');
   assert.match(await page.locator('#dashboard').innerText(),/ผู้สูงอายุในสิทธิ์/);
   await page.locator('a[href="#medication"]').click();
@@ -83,9 +89,7 @@ async function main(){
   await page.waitForSelector('[data-action="line"]');
   await page.locator('[data-action="line"]').click();
   await page.waitForFunction(()=>document.querySelector('#gasPageMessage')?.textContent.includes('LINE สำเร็จ'));
-  const frame=page.frames().find(f=>f.url().startsWith(GAS));
-  assert.ok(frame,'GAS frame should be present');
-  const calls=await frame.evaluate(()=>window.__calls);
+  assert.ok(calls.includes('logout'),'form transport preflight completed');
   for(const k of ['requestOtp','verifyOtp','bootstrap','saveMedicine','getSystemReadiness','testLine'])assert.ok(calls.includes(k),k);
   assert.deepEqual(errors,[]);
   assert.equal(unexpected.some(x=>/workers\.dev|hivemq|mqtt/.test(x)),false);
@@ -103,23 +107,23 @@ async function main(){
     await mobile.route('**/*',route=>{
       const u=new URL(route.request().url());
       if(u.origin===GAS && u.pathname.endsWith('/exec'))
-        return route.fulfill({status:200,contentType:'text/html',body:'<html><body>Google GAS bridge fixture</body></html>'});
+        return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:mockForm(route.request())});
       if(u.origin===GH && u.pathname.startsWith('/Time4Med/')){
         const relative=u.pathname.slice('/Time4Med/'.length);
         const local=path.resolve(root,(!relative||relative.endsWith('/'))?relative+'index.html':relative);
         if(!local.startsWith(root+path.sep))return route.abort();
         try{
           const body=fs.readFileSync(local);
-          return route.fulfill({status:200,body,contentType:local.endsWith('.js')?'application/javascript':local.endsWith('.css')?'text/css':'text/html'});
+          return route.fulfill({status:200,body,contentType:local.endsWith('.js')?'application/javascript':local.endsWith('.css')?'text/css':local.endsWith('.png')?'image/png':'text/html'});
         }catch(_){return route.fulfill({status:404,body:'missing fixture'});}
       }
       return route.abort();
     });
-    for(const entry of ['/Time4Med/','/Time4Med/test-v021/']){
+    for(const entry of ['/Time4Med/','/Time4Med/modern-preview/']){
       await mobile.goto(GH+entry,{waitUntil:'commit'}).catch(error=>{
         if(!/net::ERR_(?:ABORTED|FAILED)/.test(String(error)))throw error;
       });
-      await mobile.waitForURL(url=>url.origin===GH&&url.pathname==='/Time4Med/test-v021/',{timeout:10000});
+      await mobile.waitForURL(url=>url.origin===GH&&url.pathname==='/Time4Med/modern-preview/',{timeout:10000});
       await mobile.locator('#gasOtpRequest').waitFor({timeout:10000});
       assert.equal(await mobile.locator('#gasOtpRequest').count(),1,
         device+' '+entry+' opens GitHub Pages OTP UI instead of broken GAS redirect');

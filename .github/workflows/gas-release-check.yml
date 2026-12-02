@@ -42,6 +42,8 @@ jobs:
         run: node tests/intake-audit-integrity.cjs
       - name: LINE reminder trigger jitter and duplicate safety
         run: node tests/line-reminder-safety.cjs
+      - name: Form RPC whitelist and response escaping (offline)
+        run: node tests/formrpc-dispatch.test.cjs
       - name: LINE-only event monitor checks (no external sends)
         run: |
           node --check < apps-script/Time4Med_LINE_Alerts_20261113.gs

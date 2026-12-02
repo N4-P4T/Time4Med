@@ -19,7 +19,7 @@ const dateFormat=(date,tz,pattern)=>{
   throw Error('bad pattern '+pattern);
 };
 const sandbox={Date,Set,Number,String,Array,Object,Math,JSON,console,
-  Utilities:{formatDate:dateFormat,computeDigest:()=>Array(32).fill(171)}};
+  Utilities:{formatDate:dateFormat,DigestAlgorithm:{SHA_256:'SHA_256'},computeDigest:()=>Array(32).fill(171)}};
 vm.runInNewContext(src,sandbox);
 assert.equal(sandbox.t4mlParse_('2026-11-12 16:30:40'),Date.parse('2026-11-12T16:30:40+07:00'));
 const mockLog=[
@@ -34,7 +34,7 @@ const users=[{role:'ADMIN',patients:['P001','P002','P003']},
  {role:'CAREGIVER',patients:['P001']},{role:'CAREGIVER',patients:['P002']}];
 assert.equal(sandbox.t4mlRecipients_(users,'P001').length,2);
 assert.equal(sandbox.t4mlRecipients_(users,'ALL').length,3);
-const now=new Date('2026-11-14T01:03:00Z'),started=Date.parse('2026-11-14T00:00:00Z');
+const now=new Date('2026-11-14T01:31:00Z'),started=Date.parse('2026-11-14T00:00:00Z');
 const meds=[{data:{record_id:'M-001',patient_id:'P001',name:'ตัวอย่างยาจำลองแบบปกติ',
   kind:'scheduled',is_active:'TRUE',reminder_time:'08:00',reminder_days:'SAT'}}];
 const dueKey='T4M-2026-11-14-'+sandbox.t4mlSha_('M-001:U001').slice(0,14);
@@ -48,8 +48,10 @@ const calls=[];sandbox.t4mlSendOnce_=(ctx,key,p,u,kind,message)=>{
 };
 const ctx={now,users:[{id:'U001',lineId:'line-1',role:'ADMIN',patients:['P001','P002','P003']}],
   log:{rows:data.NotificationLog},ids:new Set(),sent:1,limit:250};
+sandbox.t4mlUnconfirmed_({...ctx,now:new Date('2026-11-14T01:29:59Z')},started);
+assert.equal(calls.length,0,'No alert before 30 minutes');
 sandbox.t4mlUnconfirmed_(ctx,started);
-assert.equal(calls.length,1,'Unconfirmed alert after due+2min');
+assert.equal(calls.length,1,'Unconfirmed alert after due+30min');
 assert.equal(calls[0].kind,'MEDICINE_UNCONFIRMED');
 calls.length=0;
 data.IntakeLog=[{data:{patient_id:'P001',status:'CONFIRMED',confirmed_at:'2026-11-14 08:01:00'}}];
@@ -58,4 +60,4 @@ assert.equal(calls.length,0,'Do not report no-confirm when intake is already ack
 data.IntakeLog=[];data.MealMedicines[0].data.record_id='QA-20261114-P001';
 sandbox.t4mlUnconfirmed_(ctx,started);
 assert.equal(calls.length,0,'QA demo rows must not send misleading no-confirm warnings');
-console.log('PASS: LINE-only addon parses timestamps, checks monthly log count, patient permission, 2-minute no-ack and QA exclusions');
+console.log('PASS: LINE-only addon parses timestamps, checks monthly log count, patient permission, 30-minute no-ack and QA exclusions');

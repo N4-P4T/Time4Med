@@ -233,15 +233,17 @@ function writeRow_(g,rowIndex,data) {
   if(rowIndex) g.sheet.getRange(rowIndex,1,1,g.keys.length).setValues([current]);
   else g.sheet.appendRow(current);
 }
-function logActivity_(patientId,userId,kind,details,result,sourceDeviceId,stableEventId) {
+function logActivity_(patientId,userId,kind,details,result,sourceDeviceId,stableEventId,occurredAt) {
   // Return one audit-event ID so device intake rows can reference the same
   // event. Optional stableEventId is generated server-side from a device
   // event key after validating the authenticated device request.
   const eventId=stableEventId||Utilities.getUuid();
-  const g=grid_('ActivityLog');writeRow_(g,null,{event_id:eventId,
+  const g=grid_('ActivityLog');
+  if(stableEventId&&g.rows.some(r=>str_(r.data.event_id)===stableEventId))return eventId;
+  writeRow_(g,null,{event_id:eventId,
     device_id:sourceDeviceId||'WEBSITE',patient_id:patientId||'ALL',
     user_id:userId,event_type:kind,result:result||'SUCCESS',
-    details:String(details).slice(0,400),occurred_at:tzNow_()});
+    details:String(details).slice(0,400),occurred_at:occurredAt||tzNow_()});
   return eventId;
 }
 function scheduleDaysIntersect_(first,second) {
@@ -811,10 +813,26 @@ function deviceAuthenticated_(key) {
   const actual=props_().getProperty('DEVICE_API_KEY');
   return Boolean(actual && actual.length>=24 && typeof key==='string' && sha_(actual)===sha_(key));
 }
+// Device timestamps are Bangkok RTC wall time, not the later upload time.
+// Reject invalid dates/future timestamps; older firmware omits the field.
+function deviceLocalTime_(value,receivedAt) {
+  const s=str_(value);
+  assert_(/^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s),'DEVICE_EVENT_TIME_INVALID');
+  const ms=Date.parse(s.replace(' ','T')+'+07:00');
+  const received=Date.parse(receivedAt.replace(' ','T')+'+07:00');
+  assert_(Number.isFinite(ms)&&Number.isFinite(received)&&ms<=received+120000&&
+    new Date(ms+7*3600000).toISOString().slice(0,19).replace('T',' ')===s,
+    'DEVICE_EVENT_TIME_INVALID');
+  return s;
+}
 function postDevice_(e) {
   const p=JSON.parse((e&&e.postData&&e.postData.contents)||'{}');
   assert_(deviceAuthenticated_(p.deviceKey),'DEVICE_KEY_INVALID');
-  assert_(['pullSchedule','heartbeat','intake','emergency','image','demoPoll','demoEvent','demoPhoto'].includes(p.action),'UNKNOWN_DEVICE_ACTION');
+  assert_(['pullSchedule','heartbeat','intake','emergency','image','door','demoPoll','demoEvent','demoPhoto'].includes(p.action),'UNKNOWN_DEVICE_ACTION');
+  if(p.action==='door'){
+    assert_(typeof time4medDoorChangeFromDevice_==='function','DOOR_ADDON_NOT_INSTALLED');
+    return time4medDoorChangeFromDevice_(p);
+  }
   if(p.action==='demoPoll')return demoDevicePoll_(p);
   if(p.action==='demoEvent')return demoDeviceEvent_(p);
   if(p.action==='demoPhoto')return demoDevicePhoto_(p);
@@ -877,11 +895,21 @@ function postDevice_(e) {
     const bytes=Utilities.base64Decode(content);assert_(bytes.length>100&&bytes.length<=1200000,'IMAGE_SIZE_INVALID');
     assert_((bytes[0]&255)===255&&(bytes[1]&255)===216&&(bytes[2]&255)===255,'IMAGE_NOT_JPEG');
     const folderId=props_().getProperty('IMAGE_FOLDER_ID');assert_(folderId,'IMAGE_FOLDER_ID_MISSING');
-    const file=DriveApp.getFolderById(folderId).createFile(Utilities.newBlob(bytes,'image/jpeg',Utilities.getUuid()+'.jpg'));
+    const receivedAt=tzNow_(), capturedAt=p.capturedAt?deviceLocalTime_(p.capturedAt,receivedAt):receivedAt;
+    const clientId=str_(p.eventId);
+    assert_(!clientId||/^[A-Za-z0-9_-]{8,96}$/.test(clientId),'IMAGE_EVENT_ID_INVALID');
+    let filename=Utilities.getUuid()+'.jpg';
+    if(clientId){
+      const stableId='DEV-'+sha_(deviceId+':'+clientId).slice(0,32);
+      assert_(grid_('IntakeLog').rows.some(r=>str_(r.data.event_id)===stableId&&
+        upper_(r.data.patient_id)===patientId),'IMAGE_INTAKE_EVENT_NOT_FOUND');
+      filename=capturedAt.replace(/[-:]/g,'').replace(' ','_')+'_'+stableId+'.jpg';
+    }
+    const file=DriveApp.getFolderById(folderId).createFile(Utilities.newBlob(bytes,'image/jpeg',filename));
     const g=grid_('ImageIndex'),id=Utilities.getUuid();
     // If drive_file_id column is absent, add it. Required for secure caregiver image preview.
     let col=g.keys.indexOf('drive_file_id');if(col<0){col=g.keys.length;g.sheet.getRange(T4M.cols.ImageIndex,col+1).setValue('drive_file_id');g.keys.push('drive_file_id');}
-    writeRow_(g,null,{image_id:id,patient_id:patientId,filename:file.getName(),captured_at:tzNow_(),
+    writeRow_(g,null,{image_id:id,patient_id:patientId,filename:file.getName(),captured_at:capturedAt,
       file_size_bytes:bytes.length,transfer_status:'DRIVE',available:'TRUE',drive_file_id:file.getId()});
     return {ok:true,imageId:id};
   }
@@ -903,17 +931,20 @@ function postDevice_(e) {
         assert_(med&&med.patientId===patientId&&schedulableMedicine_(med),
           'INTAKE_MEDICINE_ID_NOT_AUTHORIZED');
       }
-      const confirmedAt=tzNow_();
+      const receivedAt=tzNow_();
+      assert_(!p.occurredAt||clientId,'INTAKE_TIMESTAMP_REQUIRES_EVENT_ID');
+      const confirmedAt=p.occurredAt?deviceLocalTime_(p.occurredAt,receivedAt):receivedAt;
+      const scheduledAt=p.scheduledAt?deviceLocalTime_(p.scheduledAt,receivedAt):'';
+      assert_(!scheduledAt||(clientId&&p.occurredAt&&scheduledAt<=confirmedAt),'INTAKE_SCHEDULE_TIME_INVALID');
       const eventId=logActivity_(patientId,deviceId,'INTAKE_CONFIRMED',
         'มีการกดยืนยันที่อุปกรณ์ (ไม่ใช่หลักฐานว่ากลืนยาแล้ว)',
-        undefined,deviceId,stableId);
-      // The S3 currently reports a patient/button confirmation, not a
-      // verified due occurrence. Never fabricate scheduled_at.
+        undefined,deviceId,stableId,confirmedAt);
+      // Older firmware has no due timestamp: leave scheduled_at blank.
       writeRow_(g,null,{log_id:Utilities.getUuid(),event_id:eventId,
-        patient_id:patientId,medicine_id:medicineId,scheduled_at:'',
+        patient_id:patientId,medicine_id:medicineId,scheduled_at:scheduledAt,
         confirmed_at:confirmedAt,status:'CONFIRMED',
-        confirmation_source:'BUTTON',created_at:confirmedAt});
-      return {ok:true,duplicate:false,receivedAt:confirmedAt};
+        confirmation_source:'BUTTON',created_at:receivedAt});
+      return {ok:true,duplicate:false,receivedAt:receivedAt};
     }finally{lock.releaseLock();}
   }
   logActivity_(patientId,deviceId,'EMERGENCY','มีการกดปุ่มฉุกเฉิน',
@@ -926,6 +957,47 @@ function postDevice_(e) {
   return {ok:true,receivedAt:tzNow_()};
 }
 function doPost(e) {
+  if(e&&e.parameter&&e.parameter.t4m_form_rpc==='1')return formRpcPost_(e);
   try{return json_(postDevice_(e));}
   catch(err){console.error('Time4Med device',String(err));return json_({ok:false,error:String(err.message||err)});}
+}
+/** Cross-origin form transport used by existing GitHub Pages. No secrets in
+ * URL, no dynamic function lookup. The same session/role checks used by the
+ * Apps Script native UI remain authoritative in each called method.
+ */
+function formRpcDispatch_(method,args){
+  const routes={
+    requestOtp:[requestOtp,1],verifyOtp:[verifyOtp,2],bootstrap:[bootstrap,1],
+    saveMedicine:[saveMedicine,2],disableMedicine:[disableMedicine,2],
+    saveUser:[saveUser,2],readImage:[readImage,2],testLine:[testLine,1],
+    logout:[logout,1],startDemo:[startDemo,2],getDemoStatus:[getDemoStatus,1],
+    cancelDemo:[cancelDemo,1],getDemoPreview:[getDemoPreview,2],
+    getLineReadiness:[getLineReadiness,1],saveLineRecipient:[saveLineRecipient,2],
+    getSystemReadiness:[getSystemReadiness,1]
+  };
+  assert_(Object.prototype.hasOwnProperty.call(routes,method),'RPC_METHOD_DENIED');
+  const route=routes[method];
+  assert_(Array.isArray(args)&&args.length===route[1],'RPC_ARGS_INVALID');
+  return route[0](...args);
+}
+function formRpcPost_(e){
+  const p=e.parameter||{},channel=str_(p.t4m_channel),id=Number(p.t4m_id);
+  // Invalid envelope cannot be used to inject HTML or run a method.
+  if(!/^[a-f0-9]{48}$/.test(channel)||!Number.isSafeInteger(id)||id<1)
+    return HtmlService.createHtmlOutput('Invalid Time4Med RPC envelope');
+  const reply={app:'time4med-form-rpc',channel,id,ok:false};
+  try{
+    const raw=String(p.t4m_args||'');
+    assert_(raw.length<=100000,'RPC_ARGS_INVALID');
+    reply.value=formRpcDispatch_(str_(p.t4m_method),JSON.parse(raw));
+    reply.ok=true;
+  }catch(err){
+    reply.error=String(err.message||err).slice(0,250);
+  }
+  // Escape script-closing sequences and JS line separators in all returned data.
+  const safe=JSON.stringify(reply).replace(/</g,'\\u003c').replace(/>/g,'\\u003e')
+    .replace(/&/g,'\\u0026').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+  return HtmlService.createHtmlOutput('<!doctype html><meta charset="utf-8"><script>window.top.postMessage('+safe+
+    ',"https://n4-p4t.github.io");</'+'script>')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
