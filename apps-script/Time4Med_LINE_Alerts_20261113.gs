@@ -15,7 +15,7 @@ var T4ML = Object.freeze({
   website: 'https://n4-p4t.github.io/Time4Med/',
   defaultSoftLimit: 250,
   offlineMinutes: 5,
-  unconfirmedMinutes: 2,
+  unconfirmedMinutes: 30,
   scanRows: 700
 });
 
@@ -245,8 +245,10 @@ function t4mlDoor_(ctx,startMs){
   });
 }
 function t4mlUnconfirmed_(ctx,startMs){
-  var localDay=Utilities.formatDate(ctx.now,T4ML.tz,'yyyy-MM-dd');
-  var dayName=['SUN','MON','TUE','WED','THU','FRI','SAT'][Number(Utilities.formatDate(ctx.now,T4ML.tz,'u'))%7];
+  var dates=[ctx.now,new Date(ctx.now.getTime()-86400000)].map(function(d){
+    return {date:Utilities.formatDate(d,T4ML.tz,'yyyy-MM-dd'),
+      weekday:['SUN','MON','TUE','WED','THU','FRI','SAT'][Number(Utilities.formatDate(d,T4ML.tz,'u'))%7]};
+  });
   var medicines=t4mlTable_('MealMedicines',1,500).rows;
   var intakes=t4mlTable_('IntakeLog',4,T4ML.scanRows).rows;
   var dueSent=new Set(ctx.log.rows.filter(function(r){
@@ -265,15 +267,19 @@ function t4mlUnconfirmed_(ctx,startMs){
     if(/^\d:\d\d$/.test(time))time='0'+time;
     if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))return;
     var days=t4mlUpper_(d.reminder_days).replace(/\s/g,'');
-    if(days&&days!=='ALL'&&days!=='EVERYDAY'&&days.split(',').indexOf(dayName)===-1)return;
+    dates.forEach(function(slot){
+    var localDay=slot.date;
+    if(days&&days!=='ALL'&&days!=='EVERYDAY'&&days.split(',').indexOf(slot.weekday)===-1)return;
     var due=Date.parse(localDay+'T'+time+':00+07:00');
     if(due<startMs||ctx.now.getTime()<due+T4ML.unconfirmedMinutes*60000||
-       ctx.now.getTime()>due+20*60000)return;
+       ctx.now.getTime()>due+(T4ML.unconfirmedMinutes+10)*60000)return;
     var confirmed=intakes.some(function(ir){
       return t4mlUpper_(ir.data.patient_id)===patient &&
         t4mlUpper_(ir.data.status)==='CONFIRMED'&&
         t4mlParse_(ir.data.confirmed_at)>=due&&
-        t4mlParse_(ir.data.confirmed_at)<=ctx.now.getTime();
+        t4mlParse_(ir.data.confirmed_at)<=ctx.now.getTime()&&
+        (ir.data.scheduled_at?t4mlParse_(ir.data.scheduled_at)===due:
+          t4mlParse_(ir.data.confirmed_at)<=due+T4ML.unconfirmedMinutes*60000);
     });
     if(confirmed)return;
     t4mlRecipients_(ctx.users,patient).forEach(function(user){
@@ -289,6 +295,7 @@ function t4mlUnconfirmed_(ctx,startMs){
         '⏰ Time4Med: ยังไม่พบการกดยืนยันรับยาในระบบ\n'+
         'ผู้สูงอายุ '+patient+' มื้อเวลา '+time+
         '\nเกิน '+T4ML.unconfirmedMinutes+' นาทีแล้ว กรุณาตรวจสอบ\n\n'+T4ML.website);
+    });
     });
   });
 }
@@ -332,9 +339,8 @@ function time4medLineAlertsTick(){
     t4mlConfirmed_(ctx,started);
     t4mlDoor_(ctx,started);
     t4mlUnconfirmed_(ctx,started);
-    // Offline notifications paused while the cabinet is powered off for assembly.
-    // Leave t4mlOffline_ intact for future re-enablement.
-    // t4mlOffline_(ctx,started);
+    // Owner explicitly enables offline notices once the cabinet is commissioned.
+    if(t4mlProps_().getProperty('T4ML_OFFLINE_ENABLED')==='TRUE')t4mlOffline_(ctx,started);
     return {ok:true,recipients:ctx.users.length,loggedThisMonth:ctx.sent,
       softLimit:ctx.limit,checkedAt:t4mlStamp_(now)};
   }finally{lock.releaseLock();}
@@ -373,6 +379,8 @@ function time4medLineAlertsCheck(){
   var now=t4mlNow_(),log=t4mlTable_('NotificationLog',4,5000);
   return {enabled:t4mlProps_().getProperty('T4ML_ENABLED')==='TRUE',
     hasToken:Boolean(t4mlProps_().getProperty('LINE_CHANNEL_ACCESS_TOKEN')),
+    offlineEnabled:t4mlProps_().getProperty('T4ML_OFFLINE_ENABLED')==='TRUE',
+    unconfirmedMinutes:T4ML.unconfirmedMinutes,
     destinations:t4mlUsers_().length,
     loggedThisMonth:t4mlSentThisMonth_(log.rows,now),
     softLimit:t4mlSoftLimit_(),
@@ -426,6 +434,7 @@ function time4medDoorChangeFromDevice_(p){
       devices.sheet.getRange(4,index+1).setValue('door_status');
     }
     var previous=t4mlUpper_(row.data.door_status);
+    var occurredAt=p.occurredAt?deviceLocalTime_(p.occurredAt,t4mlStamp_(new Date())):t4mlStamp_(new Date());
     if(previous===door)return {ok:true,changed:false,door:door,receivedAt:t4mlStamp_(new Date())};
     if(previous==='OPEN'||previous==='CLOSED'){
       var event='DOOR_'+door;
@@ -434,7 +443,7 @@ function time4medDoorChangeFromDevice_(p){
         event_id:Utilities.getUuid(),device_id:'S3-001',patient_id:'ALL',
         user_id:'SYSTEM',event_type:event,result:'SUCCESS',
         details:'ESP32-S3 reed-switch transition: '+previous+' -> '+door,
-        occurred_at:t4mlStamp_(new Date())
+        occurred_at:occurredAt
       });
     }
     devices.sheet.getRange(row.index,index+1).setValue(door);
