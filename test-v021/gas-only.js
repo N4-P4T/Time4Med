@@ -437,15 +437,18 @@ function latestRecentEmergency(events,date=new Date()){
     .filter(e=>Number.isFinite(e.atMs)&&now-e.atMs>=0&&now-e.atMs<maxAge)
     .sort((a,b)=>b.atMs-a.atMs)[0]||null;
 }
-function dailyConfirmationPanel(report, detailed) {
+function dailyConfirmationPanel(report, detailed, user) {
   if(!report||!report.summary||!Array.isArray(report.patients)||!Array.isArray(report.slots))return panel('สถิติการยืนยันประจำวัน',empty('ยังไม่มีข้อมูลสถิติจาก Apps Script — ไม่สามารถคำนวณเปอร์เซ็นต์ได้'));
   const p=report.summary,percent=x=>x.percent==null?'—':Number(x.percent).toFixed(2)+'%';
+  const scope=user?.role==='ADMIN'?'ทุกคนในระบบ':'เฉพาะผู้สูงอายุที่ได้รับมอบหมาย';
+  const cards=report.patients.map(x=>kpi(x.id+' · '+x.name,percent(x),x.total?x.confirmed+' / '+x.total+' มื้อที่ยืนยันแล้ว':'ไม่มีมื้อยาวันนี้','💊')).join('');
   const bar=p.total?'<progress max="'+html(p.total)+'" value="'+html(p.confirmed)+'" aria-label="สัดส่วนมื้อที่ยืนยันแล้ว" style="width:100%;height:18px"></progress>':'';
   const rows=report.patients.map(x=>tr([html(x.id),html(x.total),html(x.confirmed),html(x.waiting),html(x.unconfirmed),html(x.upcoming),html(percent(x)),html(x.unmatched)]));
   const label={confirmed:'ยืนยันแล้ว',waiting:'รอยืนยัน',unconfirmed:'ไม่พบการยืนยัน',upcoming:'ยังไม่ถึงเวลา'};
   const details=report.slots.map(x=>tr([html(x.time),html(x.patientId),html(x.meal),html(label[x.status]||'—'),html(x.confirmedAt||'—'),html(x.match==='time_only'?'อนุมานตามเวลา':x.match==='medicine_time'?'รหัสยาและเวลา':'—')]));
   return panel('สถิติการยืนยันประจำวัน — '+report.date,
-    '<h3>'+html(percent(p))+' ('+html(p.confirmed)+' / '+html(p.total)+' มื้อ)</h3>'+bar+
+    '<p class="gas-muted">'+html(scope)+'</p><h3>'+html(percent(p))+' ('+html(p.confirmed)+' / '+html(p.total)+' มื้อ)</h3>'+bar+
+    '<div class="t21-kpis">'+cards+'</div>'+
     '<p class="gas-muted">คิดจากตารางที่เปิดใช้งานปัจจุบันของวันนี้ (เวลาไทย) ยืนยันแล้ว '+html(p.confirmed)+' · รอยืนยัน '+html(p.waiting)+' · ไม่พบการยืนยัน '+html(p.unconfirmed)+' · ยังไม่ถึงเวลา '+html(p.upcoming)+'</p>'+
     tbl(['ผู้ใช้งาน','ทั้งหมด','ยืนยันแล้ว','รอยืนยัน','ไม่พบการยืนยัน','ยังไม่ถึงเวลา','ร้อยละ','เหตุการณ์จับคู่ไม่ได้'],rows)+
     (detailed?tbl(['เวลา','ผู้ใช้งาน','มื้อ','สถานะ','เวลายืนยัน','วิธีจับคู่'],details):'')+
@@ -469,7 +472,7 @@ function dashboard(){
       '<p><strong>พบเหตุการณ์ที่บันทึกไว้เวลา '+html(emergency.time||'—')+'</strong> สำหรับ '+html(emergency.patientId||'ไม่ระบุ')+'</p>'+
       '<p class="gas-muted">เป็นเหตุการณ์ย้อนหลังที่ระบบบันทึก ไม่ได้แสดงว่ายังมีเหตุฉุกเฉินอยู่ขณะนี้ กรุณาตรวจสอบรายละเอียดในหน้าประวัติกิจกรรม</p>'+
       '<p><a href="#activity">เปิดประวัติกิจกรรม</a></p>'):'')+
-    dailyConfirmationPanel(d.dailyConfirmation,false)+
+    dailyConfirmationPanel(d.dailyConfirmation,false,d.user)+
     panel('ผู้สูงอายุและชั้นยา',tbl(['รหัส','ชื่อ','ชั้น','จำนวนรายการยา'],rows))+
     panel('รอบยาที่กำหนดวันนี้ (เวลาไทย)',
       '<p class="gas-muted">แสดงตารางยาที่เปิดใช้งานในวันนี้ ไม่รวมข้อมูลทดสอบ และไม่ถือว่าได้รับยาแล้ว</p>'+
@@ -671,7 +674,7 @@ function analytics(){
     kpi('กดฉุกเฉิน 7 วัน',report.emergencies,'เหตุการณ์ที่บันทึกไว้','⚑')+
     kpi('ภาพพร้อมแสดง',d.images.filter(isDriveImageReady).length,'เฉพาะภาพที่อยู่ใน Google Drive','📷')+
     '</div>'+
-    dailyConfirmationPanel(d.dailyConfirmation,true)+
+    dailyConfirmationPanel(d.dailyConfirmation,true,d.user)+
     panel('เหตุการณ์ในช่วง 7 วันตามเวลาไทย',tbl(['วันที่','กดยืนยันที่ตู้','กดฉุกเฉิน'],daily))+
     panel('ขอบเขตและความหมายของตัวเลข',
       '<p class="gas-muted">นับเฉพาะเหตุการณ์ INTAKE_CONFIRMED ที่ระบบแจ้งว่าบันทึกสำเร็จ ไม่รวมข้อมูลทดสอบหรือ MEDICINE_CONFIRMED จากระบบเก่า ไม่ใช่หลักฐานว่ากลืนยาแล้ว ไม่ใช่จำนวนโดสที่ได้รับครบ และไม่คำนวณอัตราการกินยาตรงเวลา</p>'+
@@ -879,6 +882,7 @@ function render(){
     '<button type="button" class="gas-btn light" data-action="refresh">↻ โหลดล่าสุด</button></div>'+
     '<div id="gasPageMessage" role="status"></div>'+pages[state.view]();
   document.querySelectorAll('.sidebar-navigation a').forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#'+state.view));
+  if(state.data.user.role!=='ADMIN')document.querySelectorAll('.sidebar-navigation a[href="#admin"]').forEach(a=>a.remove());
   if(state.data.user.role==='ADMIN'&&!document.querySelector('.sidebar-navigation a[href="#admin"]')){
     const a=document.createElement('a');a.className='sidebar-link';a.href='#admin';
     a.innerHTML='<span class="sidebar-link-icon">⚙</span><span class="sidebar-link-text"><strong>จัดการระบบ</strong><small>ADMIN</small></span>';

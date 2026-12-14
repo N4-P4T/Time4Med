@@ -159,7 +159,7 @@ assert.match(bridgeHtml,/event\.origin !== allowedOrigin/);
 assert.match(bridgeHtml,/requestOtp: true, verifyOtp: true, bootstrap: true/);
 assert.match(fs.readFileSync(file,'utf8'),/setXFrameOptionsMode\(HtmlService\.XFrameOptionsMode\.ALLOWALL\)/);
 assert.match(rootIndex,/window\.location\.replace\(document\.getElementById\('enter'\)\.href\)/);
-assert.match(rootIndex,/href="\.\/test-v021\/"/);
+assert.match(rootIndex,/href="\.\/modern-preview\/"/);
 assert.doesNotMatch(rootIndex,/script\.google\.com\/macros\/s\//);
 assert.doesNotMatch(webClient,/window\.location\.replace\(WEB_APP\)/);
 equal(call('time4medWebsiteUrl_()'),'https://n4-p4t.github.io/Time4Med/');
@@ -220,3 +220,38 @@ assert.equal(dailyReport.slots[0].match,'time_only');
 assert.equal(call("dailyConfirmationReport_(dailyMeds,[dailyPatients[1]],dailyIntake,dailyAudit,'2026-12-03 12:15:00').summary.total"),1);
 assert.equal(call("dailyConfirmationReport_([],dailyPatients,dailyIntake,dailyAudit,'2026-12-03 12:15:00').summary.percent"),null);
 console.log('Daily confirmation tests passed');
+
+/* Exercise bootstrap permission boundary with >60 audit events, not just helper. */
+call(`
+  let dailyRole='CAREGIVER';
+  session_=()=>({id:'u',email:'unit@example.org',role:dailyRole,patientIds:['P001']});
+  grid_=(name)=>({rows:({
+    Patients:[{data:{patient_id:'P001',display_name:'One'}},{data:{patient_id:'P002',display_name:'Two'}}],
+    MealMedicines:dailyMeds.map(m=>({data:{record_id:m.id,patient_id:m.patientId,name:m.demo?'TEST_SAMPLE':'ยา',meal_type:m.mealType,reminder_time:m.time,reminder_days:m.days,is_active:'TRUE',kind:'scheduled'}})),
+    IntakeLog:dailyIntake.map(data=>({data})),
+    ActivityLog:[...dailyAudit,...Array.from({length:65},(_,i)=>({event_id:'door'+i,patient_id:'ALL',event_type:'DOOR_OPEN',result:'SUCCESS'}))].map(data=>({data})),
+    Users:[],Devices:[],ImageIndex:[]
+  })[name]||[]});
+  tzNow_=()=> '2026-12-03 12:15:00';
+`);
+const restricted=JSON.parse(JSON.stringify(call('bootstrap("test")')));
+assert.deepEqual(restricted.dailyConfirmation.patients.map(x=>x.id),['P001']);
+assert.equal(restricted.dailyConfirmation.summary.total,4);
+assert.equal(restricted.dailyConfirmation.summary.confirmed,1);
+assert.ok(restricted.dailyConfirmation.slots.every(x=>x.patientId==='P001'));
+call("dailyRole='ADMIN'");
+const adminDaily=JSON.parse(JSON.stringify(call('bootstrap("test")')));
+assert.deepEqual(adminDaily.dailyConfirmation.patients.map(x=>x.id),['P001','P002']);
+assert.equal(adminDaily.dailyConfirmation.summary.total,5);
+assert.equal(adminDaily.activity.length,60);
+assert.equal(adminDaily.dailyConfirmation.summary.confirmed,1);
+assert.match(fs.readFileSync(path.join(__dirname,'..','modern-preview','index.html'),'utf8'),/href="#analytics"/);
+const startDaily=webClient.indexOf('function dailyConfirmationPanel(');
+const endDaily=webClient.indexOf('function dashboard()',startDaily);
+const panelContext={panel:(a,b)=>a+b,empty:x=>x,html:x=>String(x),kpi:(a,b,c)=>a+b+c,tbl:(a,b)=>b.join(''),tr:x=>x.join(' ')};
+vm.runInNewContext(webClient.slice(startDaily,endDaily)+'\nthis.daily=dailyConfirmationPanel;',panelContext);
+assert.match(panelContext.daily(restricted.dailyConfirmation,true,{role:'CAREGIVER'}),/25\.00%/);
+assert.doesNotMatch(panelContext.daily(restricted.dailyConfirmation,true,{role:'CAREGIVER'}),/P002/);
+assert.match(panelContext.daily(adminDaily.dailyConfirmation,true,{role:'ADMIN'}),/P002/);
+assert.match(panelContext.daily(undefined,false,{role:'ADMIN'}),/ไม่สามารถคำนวณเปอร์เซ็นต์ได้/);
+console.log('PASS: scoped ADMIN and CAREGIVER daily report + rendering, full intake audit independent of 60-event UI limit');
