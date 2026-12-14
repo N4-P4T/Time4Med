@@ -69,6 +69,8 @@ async function main(){
   assert.equal(await page.locator('.sidebar-navigation a[href="#admin"]').count(),1,'ADMIN menu is present only for verified admin');
   assert.match(await page.locator('#dashboard').innerText(),/ผู้สูงอายุในสิทธิ์/);
   assert.match(await page.locator('#dashboard').innerText(),/100\.00%/);
+  assert.equal(await page.locator('.t4m-daily-ring').count(),2);
+  assert.equal(await page.locator('.t4m-ring-fill').first().getAttribute('stroke-dasharray'),'100 100');
   await page.locator('a[href="#analytics"]').click();
   await page.waitForFunction(()=>document.querySelector('#dashboard')?.textContent.includes('อนุมานตามเวลา'));
   assert.match(await page.locator('#dashboard').innerText(),/100\.00%/);

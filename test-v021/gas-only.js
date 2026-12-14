@@ -439,20 +439,29 @@ function latestRecentEmergency(events,date=new Date()){
 }
 function dailyConfirmationPanel(report, detailed, user) {
   if(!report||!report.summary||!Array.isArray(report.patients)||!Array.isArray(report.slots))return panel('สถิติการยืนยันประจำวัน',empty('ยังไม่มีข้อมูลสถิติจาก Apps Script — ไม่สามารถคำนวณเปอร์เซ็นต์ได้'));
-  const p=report.summary,percent=x=>x.percent==null?'—':Number(x.percent).toFixed(2)+'%';
+  const p=report.summary;
+  const numeric=x=>x.total>0&&x.percent!=null&&Number.isFinite(Number(x.percent))&&Number(x.percent)>=0&&Number(x.percent)<=100?Number(x.percent):null;
+  const percent=x=>numeric(x)===null?'—':numeric(x).toFixed(2)+'%';
+  const ring=x=>{
+    const value=numeric(x),label=percent(x);
+    return '<div class="t4m-daily-ring" role="img" aria-label="'+html(value===null?'ไม่มีเปอร์เซ็นต์การยืนยัน': 'ยืนยันแล้ว '+label)+'">'+
+      '<svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="49" class="t4m-ring-track" fill="none" stroke-width="10"/>'+
+      (value!==null&&value>0?'<circle cx="60" cy="60" r="49" class="t4m-ring-fill" fill="none" stroke-width="10" stroke-linecap="round" pathLength="100" stroke-dasharray="'+value+' 100" transform="rotate(-90 60 60)"/>':'')+
+      '</svg><strong class="t4m-ring-value">'+html(label)+'</strong></div>';
+  };
   const scope=user?.role==='ADMIN'?'ทุกคนในระบบ':'เฉพาะผู้สูงอายุที่ได้รับมอบหมาย';
-  const cards=report.patients.map(x=>kpi(x.id+' · '+x.name,percent(x),x.total?x.confirmed+' / '+x.total+' มื้อที่ยืนยันแล้ว':'ไม่มีมื้อยาวันนี้','💊')).join('');
-  const bar=p.total?'<progress max="'+html(p.total)+'" value="'+html(p.confirmed)+'" aria-label="สัดส่วนมื้อที่ยืนยันแล้ว" style="width:100%;height:18px"></progress>':'';
+  const card=(x,title,sub)=>'<article class="t4m-daily-card"><h3>'+html(title)+'</h3><p class="t4m-daily-subtitle">'+html(sub)+'</p>'+ring(x)+
+    '<p class="t4m-daily-count">'+html(x.total?x.confirmed+' / '+x.total+' มื้อที่ยืนยันแล้ว':'ไม่มีมื้อยาวันนี้')+'</p>'+
+    '<dl class="t4m-daily-counts"><div><dt>ยืนยันแล้ว</dt><dd>'+html(x.confirmed)+'</dd></div><div><dt>รอยืนยัน</dt><dd>'+html(x.waiting)+'</dd></div><div><dt>ไม่พบการยืนยัน</dt><dd>'+html(x.unconfirmed)+'</dd></div><div><dt>ยังไม่ถึงเวลา</dt><dd>'+html(x.upcoming)+'</dd></div></dl></article>';
+  const cards=report.patients.map(x=>card(x,x.id+' · '+x.name,'ชั้นที่ '+({P001:1,P002:2,P003:3}[x.id]||'—'))).join('');
   const rows=report.patients.map(x=>tr([html(x.id),html(x.total),html(x.confirmed),html(x.waiting),html(x.unconfirmed),html(x.upcoming),html(percent(x)),html(x.unmatched)]));
   const label={confirmed:'ยืนยันแล้ว',waiting:'รอยืนยัน',unconfirmed:'ไม่พบการยืนยัน',upcoming:'ยังไม่ถึงเวลา'};
   const details=report.slots.map(x=>tr([html(x.time),html(x.patientId),html(x.meal),html(label[x.status]||'—'),html(x.confirmedAt||'—'),html(x.match==='time_only'?'อนุมานตามเวลา':x.match==='medicine_time'?'รหัสยาและเวลา':'—')]));
   return panel('สถิติการยืนยันประจำวัน — '+report.date,
-    '<p class="gas-muted">'+html(scope)+'</p><h3>'+html(percent(p))+' ('+html(p.confirmed)+' / '+html(p.total)+' มื้อ)</h3>'+bar+
-    '<div class="t21-kpis">'+cards+'</div>'+
-    '<p class="gas-muted">คิดจากตารางที่เปิดใช้งานปัจจุบันของวันนี้ (เวลาไทย) ยืนยันแล้ว '+html(p.confirmed)+' · รอยืนยัน '+html(p.waiting)+' · ไม่พบการยืนยัน '+html(p.unconfirmed)+' · ยังไม่ถึงเวลา '+html(p.upcoming)+'</p>'+
-    tbl(['ผู้ใช้งาน','ทั้งหมด','ยืนยันแล้ว','รอยืนยัน','ไม่พบการยืนยัน','ยังไม่ถึงเวลา','ร้อยละ','เหตุการณ์จับคู่ไม่ได้'],rows)+
-    (detailed?tbl(['เวลา','ผู้ใช้งาน','มื้อ','สถานะ','เวลายืนยัน','วิธีจับคู่'],details):'')+
-    '<p class="gas-muted">นับหนึ่งครั้งต่อผู้ใช้งาน มื้อและเวลาเดียวกัน จับคู่เฉพาะเหตุการณ์ที่บันทึกสำเร็จในช่วง 20 นาทีและไม่กำกวม ไม่ใช่หลักฐานการกลืนยา ข้อมูลเปลี่ยนตามตารางปัจจุบัน ไม่ใช่รายงานย้อนหลังที่ตรึงตารางไว้</p>');
+    '<p class="gas-muted">'+html(scope)+' · เวลาไทย</p>'+
+    '<div class="t4m-daily-grid">'+card(p,'ภาพรวมประจำวัน',scope)+cards+'</div>'+
+    (detailed?tbl(['ผู้ใช้งาน','ทั้งหมด','ยืนยันแล้ว','รอยืนยัน','ไม่พบการยืนยัน','ยังไม่ถึงเวลา','ร้อยละ','เหตุการณ์จับคู่ไม่ได้'],rows)+tbl(['เวลา','ผู้ใช้งาน','มื้อ','สถานะ','เวลายืนยัน','วิธีจับคู่'],details):'')+
+    '<p class="gas-muted">ร้อยละ = มื้อที่ยืนยันแล้ว / มื้อที่กำหนดทั้งวัน × 100 นับหนึ่งครั้งต่อผู้ใช้งาน มื้อและเวลาเดียวกัน จับคู่เฉพาะเหตุการณ์ที่บันทึกสำเร็จในช่วง 20 นาทีและไม่กำกวม ไม่ใช่หลักฐานการกลืนยา ข้อมูลเปลี่ยนตามตารางปัจจุบัน ไม่ใช่รายงานย้อนหลังที่ตรึงตารางไว้</p>');
 }
 function dashboard(){
   const d=state.data,active=activeMedicines();
