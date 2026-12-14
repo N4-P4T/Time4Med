@@ -188,3 +188,35 @@ assert.doesNotMatch(webClient,/showDirectFallback[\s\S]{0,300}requestOtp\(/);
 console.log('OK: iPhone Apps Script fallback exposed after timeout; OTP not retried automatically');
 
 console.log('OK: GitHub frontend syntax, iframe bridge whitelist/origin and legacy client isolation');
+
+
+/* Daily confirmation: current-day slots, not individual pills or proof of ingestion. */
+call(`
+  const dailyPatients=[{id:'P001',name:'One'},{id:'P002',name:'Two'}];
+  const dailyMeds=[
+    {id:'a',patientId:'P001',shelf:1,mealType:1,time:'08:30',days:'THU',active:true,kind:'scheduled'},
+    {id:'b',patientId:'P001',shelf:1,mealType:1,time:'08:30',days:'THU',active:true,kind:'scheduled'},
+    {id:'c',patientId:'P001',shelf:1,mealType:2,time:'09:00',days:'THU',active:true,kind:'scheduled'},
+    {id:'d',patientId:'P001',shelf:1,mealType:3,time:'12:00',days:'THU',active:true,kind:'scheduled'},
+    {id:'e',patientId:'P001',shelf:1,mealType:4,time:'12:10',days:'THU',active:true,kind:'scheduled'},
+    {id:'f',patientId:'P002',shelf:2,mealType:7,time:'19:00',days:'THU',active:true,kind:'scheduled'},
+    {id:'g',patientId:'P001',shelf:1,mealType:5,time:'16:30',days:'MON',active:true,kind:'scheduled'},
+    {id:'h',patientId:'P001',shelf:1,mealType:6,time:'17:00',days:'THU',active:true,demo:true,kind:'scheduled'}
+  ];
+  const dailyIntake=[
+    {event_id:'a1',patient_id:'P001',confirmed_at:'2026-12-03 8:30:33',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a1',patient_id:'P001',confirmed_at:'2026-12-03 8:30:33',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a2',patient_id:'P001',confirmed_at:'2026-12-03 8:31:33',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a3',patient_id:'P001',confirmed_at:'2026-12-03 12:11:00',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a4',patient_id:'P001',confirmed_at:'2026-12-03 9:00:00',status:'CONFIRMED',confirmation_source:'BUTTON'}
+  ];
+  const dailyAudit=dailyIntake.filter(x=>x.event_id!=='a4').map(x=>({event_id:x.event_id,patient_id:x.patient_id,event_type:'INTAKE_CONFIRMED',result:'SUCCESS'}));
+  const report=dailyConfirmationReport_(dailyMeds,dailyPatients,dailyIntake,dailyAudit,'2026-12-03 12:15:00');
+`);
+const dailyReport=JSON.parse(JSON.stringify(call('report')));
+assert.deepEqual(dailyReport.summary,{total:5,confirmed:1,waiting:2,upcoming:1,unconfirmed:1,percent:20});
+assert.equal(dailyReport.patients[0].unmatched,1);
+assert.equal(dailyReport.slots[0].match,'time_only');
+assert.equal(call("dailyConfirmationReport_(dailyMeds,[dailyPatients[1]],dailyIntake,dailyAudit,'2026-12-03 12:15:00').summary.total"),1);
+assert.equal(call("dailyConfirmationReport_([],dailyPatients,dailyIntake,dailyAudit,'2026-12-03 12:15:00').summary.percent"),null);
+console.log('Daily confirmation tests passed');

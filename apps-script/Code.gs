@@ -126,6 +126,46 @@ function safeMedicine_(d) {
   };
 }
 function isoLocal_(s) { return str_(s).replace('T',' ').slice(0,19); }
+function dailyConfirmationReport_(medicines, patients, intake, audit, localNow) {
+  // Current-day estimate, not a historical schedule snapshot or proof of ingestion.
+  function millis(raw) {
+    const m=/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(raw||'').trim());
+    if(!m||Number(m[2])>23)return NaN;
+    const date=new Date(m[1]+'T00:00:00Z');
+    if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==m[1])return NaN;
+    return Date.parse(m[1]+'T'+m[2].padStart(2,'0')+':'+m[3]+':'+(m[4]||'00')+'+07:00');
+  }
+  const now=millis(localNow), day=String(localNow).slice(0,10), windowMs=20*60000;
+  if(!Number.isFinite(now))return null;
+  const weekday=['SUN','MON','TUE','WED','THU','FRI','SAT'][new Date(day+'T00:00:00Z').getUTCDay()];
+  const visible=new Set(patients.map(p=>p.id));
+  const slots=new Map();
+  for(const m of medicines){
+    if(!visible.has(m.patientId)||!schedulableMedicine_(m)||!days_(m.days).split(',').includes(weekday))continue;
+    const key=[m.patientId,m.time,m.mealType].join('|');
+    if(!slots.has(key))slots.set(key,{patientId:m.patientId,time:m.time,mealType:m.mealType,meal:T4M.meal[m.mealType],ids:[],due:millis(day+' '+m.time+':00'),confirmedAt:'',match:''});
+    slots.get(key).ids.push(m.id);
+  }
+  const rows=[...slots.values()].sort((a,b)=>a.time.localeCompare(b.time)||a.patientId.localeCompare(b.patientId)||a.mealType-b.mealType);
+  const events=new Set(audit.filter(a=>visible.has(a.patient_id)&&a.event_type==='INTAKE_CONFIRMED'&&upper_(a.result)==='SUCCESS'&&str_(a.event_id)).map(a=>a.patient_id+'|'+a.event_id));
+  const seen=new Set(),unmatched={};
+  for(const i of intake.slice().sort((a,b)=>millis(a.confirmed_at)-millis(b.confirmed_at))){
+    const patient=str_(i.patient_id),id=str_(i.event_id),key=patient+'|'+id,at=millis(i.confirmed_at);
+    if(!visible.has(patient)||!id||seen.has(key)||!events.has(key)||upper_(i.status)!=='CONFIRMED'||upper_(i.confirmation_source)!=='BUTTON'||!Number.isFinite(at)||at>now||String(i.confirmed_at).slice(0,10)!==day)continue;
+    seen.add(key);
+    const medicineId=str_(i.medicine_id);
+    const candidates=rows.filter(s=>s.patientId===patient&&at>=s.due&&at<s.due+windowMs&&(!medicineId||s.ids.includes(medicineId)));
+    if(candidates.length!==1){unmatched[patient]=(unmatched[patient]||0)+1;continue;}
+    const s=candidates[0];
+    if(!s.confirmedAt){s.confirmedAt=String(i.confirmed_at);s.match=medicineId?'medicine_time':'time_only';}
+  }
+  const result=rows.map(s=>({patientId:s.patientId,time:s.time,mealType:s.mealType,meal:s.meal,confirmedAt:s.confirmedAt,match:s.match,status:s.confirmedAt?'confirmed':now<s.due?'upcoming':now<s.due+windowMs?'waiting':'unconfirmed'}));
+  const summarize=(list)=>{
+    const confirmed=list.filter(s=>s.status==='confirmed').length,total=list.length;
+    return {total,confirmed,waiting:list.filter(s=>s.status==='waiting').length,upcoming:list.filter(s=>s.status==='upcoming').length,unconfirmed:list.filter(s=>s.status==='unconfirmed').length,percent:total?Math.round(confirmed*10000/total)/100:null};
+  };
+  return {date:day,windowMinutes:20,summary:summarize(result),patients:patients.map(p=>({id:p.id,name:p.name,...summarize(result.filter(s=>s.patientId===p.id)),unmatched:unmatched[p.id]||0})),slots:result};
+}
 function bootstrap(token) {
   const user=session_(token);
   const patients=grid_('Patients').rows.map(x=>({id:patientIdOf_(x.data),name:x.data.display_name,
@@ -134,7 +174,8 @@ function bootstrap(token) {
   const medicines=allMedicines.filter(x=>x.shelf&&can_(user,x.patientId));
   const currentManifest=scheduleManifest_(allMedicines);
   // System-wide audit events (including account emails) are ADMIN-only.
-  const activity=grid_('ActivityLog').rows.map(x=>x.data).filter(x=>
+  const allActivity=grid_('ActivityLog').rows.map(x=>x.data);
+  const activity=allActivity.filter(x=>
     user.role==='ADMIN'||(str_(x.patient_id)==='ALL'&&x.event_type==='EMERGENCY')||
     (fixedShelf_(str_(x.patient_id))&&can_(user,x.patient_id)))
     .slice(-60).reverse().map(x=>({patientId:x.patient_id,type:x.event_type,time:isoLocal_(x.occurred_at),result:x.result,details:str_(x.details).slice(0,240)}));
@@ -155,7 +196,9 @@ function bootstrap(token) {
   });
   const users=user.role==='ADMIN'?grid_('Users').rows.map(x=>({id:x.data.user_id,email:x.data.email,name:x.data.display_name,
     role:x.data.role,patients:x.data.patient_id,status:x.data.status,lineConfigured:Boolean(x.data.line_user_id)})):[];
-  return {user:publicUser_(user),patients,medicines,activity,images,devices,users,serverTime:tzNow_(),
+  const serverTime=tzNow_();
+  const dailyConfirmation=dailyConfirmationReport_(medicines,patients,grid_('IntakeLog').rows.map(x=>x.data),allActivity,serverTime);
+  return {user:publicUser_(user),patients,medicines,activity,images,devices,users,serverTime,dailyConfirmation,
     capabilities:{lineAdmin:user.role==='ADMIN',demoAdmin:user.role==='ADMIN',systemReadiness:user.role==='ADMIN'},backendVersion:'2026-11-03-readiness-1',
     note:'สถานะการกดยืนยันไม่ใช่หลักฐานว่ากลืนยาแล้ว และสถานะอุปกรณ์ต้องมาจากข้อมูลใหม่เท่านั้น'};
 }
