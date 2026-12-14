@@ -15,13 +15,20 @@ async function main(){
     const rel=u.pathname.slice('/Time4Med/'.length),local=path.resolve(root,rel.endsWith('/')?rel+'index.html':rel);
     if(!local.startsWith(root+path.sep))return route.abort();
     try{
-     const body=fs.readFileSync(local);
-     return route.fulfill({status:200,body,contentType:local.endsWith('.js')?'application/javascript':local.endsWith('.css')?'text/css':local.endsWith('.png')?'image/png':'text/html'});
+     let body=fs.readFileSync(local);
+        // Exercise retained iframe fallback code explicitly; production uses form POST.
+        // Change only served test fixture, never the deployed browser client.
+        if(local.endsWith('/gas-only.js')){
+          const source=body.toString('utf8');
+          assert.ok(source.includes('const FORM_RPC_ENABLED=true;'));
+          body=source.replace('const FORM_RPC_ENABLED=true;','const FORM_RPC_ENABLED=false;');
+        }
+     return route.fulfill({status:200,body,contentType:local.endsWith('.js')?'application/javascript; charset=utf-8':local.endsWith('.css')?'text/css; charset=utf-8':local.endsWith('.png')?'image/png':'text/html; charset=utf-8'});
     }catch(_){return route.fulfill({status:404,body:'missing'});}
    }
    return route.abort();
   });
-  await page.goto(GH+'/Time4Med/test-v021/',{waitUntil:'domcontentloaded'});
+  await page.goto(GH+'/Time4Med/modern-preview/',{waitUntil:'domcontentloaded'});
   await page.waitForSelector('#gasDirectFallback:visible',{timeout:35000});
   assert.equal(urls.length,5,'All 5 distinct Google account routing hints attempted');
   assert.equal(await page.locator('#gasFallbackNote').isVisible(),true);

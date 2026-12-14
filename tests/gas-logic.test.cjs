@@ -159,7 +159,7 @@ assert.match(bridgeHtml,/event\.origin !== allowedOrigin/);
 assert.match(bridgeHtml,/requestOtp: true, verifyOtp: true, bootstrap: true/);
 assert.match(fs.readFileSync(file,'utf8'),/setXFrameOptionsMode\(HtmlService\.XFrameOptionsMode\.ALLOWALL\)/);
 assert.match(rootIndex,/window\.location\.replace\(document\.getElementById\('enter'\)\.href\)/);
-assert.match(rootIndex,/href="\.\/test-v021\/"/);
+assert.match(rootIndex,/href="\.\/modern-preview\/"/);
 assert.doesNotMatch(rootIndex,/script\.google\.com\/macros\/s\//);
 assert.doesNotMatch(webClient,/window\.location\.replace\(WEB_APP\)/);
 equal(call('time4medWebsiteUrl_()'),'https://n4-p4t.github.io/Time4Med/');
@@ -188,3 +188,70 @@ assert.doesNotMatch(webClient,/showDirectFallback[\s\S]{0,300}requestOtp\(/);
 console.log('OK: iPhone Apps Script fallback exposed after timeout; OTP not retried automatically');
 
 console.log('OK: GitHub frontend syntax, iframe bridge whitelist/origin and legacy client isolation');
+
+
+/* Daily confirmation: current-day slots, not individual pills or proof of ingestion. */
+call(`
+  const dailyPatients=[{id:'P001',name:'One'},{id:'P002',name:'Two'}];
+  const dailyMeds=[
+    {id:'a',patientId:'P001',shelf:1,mealType:1,time:'08:30',days:'THU',active:true,kind:'scheduled'},
+    {id:'b',patientId:'P001',shelf:1,mealType:1,time:'08:30',days:'THU',active:true,kind:'scheduled'},
+    {id:'c',patientId:'P001',shelf:1,mealType:2,time:'09:00',days:'THU',active:true,kind:'scheduled'},
+    {id:'d',patientId:'P001',shelf:1,mealType:3,time:'12:00',days:'THU',active:true,kind:'scheduled'},
+    {id:'e',patientId:'P001',shelf:1,mealType:4,time:'12:10',days:'THU',active:true,kind:'scheduled'},
+    {id:'f',patientId:'P002',shelf:2,mealType:7,time:'19:00',days:'THU',active:true,kind:'scheduled'},
+    {id:'g',patientId:'P001',shelf:1,mealType:5,time:'16:30',days:'MON',active:true,kind:'scheduled'},
+    {id:'h',patientId:'P001',shelf:1,mealType:6,time:'17:00',days:'THU',active:true,demo:true,kind:'scheduled'}
+  ];
+  const dailyIntake=[
+    {event_id:'a1',patient_id:'P001',confirmed_at:'2026-12-03 8:30:33',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a1',patient_id:'P001',confirmed_at:'2026-12-03 8:30:33',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a2',patient_id:'P001',confirmed_at:'2026-12-03 8:31:33',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a3',patient_id:'P001',confirmed_at:'2026-12-03 12:11:00',status:'CONFIRMED',confirmation_source:'BUTTON'},
+    {event_id:'a4',patient_id:'P001',confirmed_at:'2026-12-03 9:00:00',status:'CONFIRMED',confirmation_source:'BUTTON'}
+  ];
+  const dailyAudit=dailyIntake.filter(x=>x.event_id!=='a4').map(x=>({event_id:x.event_id,patient_id:x.patient_id,event_type:'INTAKE_CONFIRMED',result:'SUCCESS'}));
+  const report=dailyConfirmationReport_(dailyMeds,dailyPatients,dailyIntake,dailyAudit,'2026-12-03 12:15:00');
+`);
+const dailyReport=JSON.parse(JSON.stringify(call('report')));
+assert.deepEqual(dailyReport.summary,{total:5,confirmed:1,waiting:2,upcoming:1,unconfirmed:1,percent:20});
+assert.equal(dailyReport.patients[0].unmatched,1);
+assert.equal(dailyReport.slots[0].match,'time_only');
+assert.equal(call("dailyConfirmationReport_(dailyMeds,[dailyPatients[1]],dailyIntake,dailyAudit,'2026-12-03 12:15:00').summary.total"),1);
+assert.equal(call("dailyConfirmationReport_([],dailyPatients,dailyIntake,dailyAudit,'2026-12-03 12:15:00').summary.percent"),null);
+console.log('Daily confirmation tests passed');
+
+/* Exercise bootstrap permission boundary with >60 audit events, not just helper. */
+call(`
+  let dailyRole='CAREGIVER';
+  session_=()=>({id:'u',email:'unit@example.org',role:dailyRole,patientIds:['P001']});
+  grid_=(name)=>({rows:({
+    Patients:[{data:{patient_id:'P001',display_name:'One'}},{data:{patient_id:'P002',display_name:'Two'}}],
+    MealMedicines:dailyMeds.map(m=>({data:{record_id:m.id,patient_id:m.patientId,name:m.demo?'TEST_SAMPLE':'ยา',meal_type:m.mealType,reminder_time:m.time,reminder_days:m.days,is_active:'TRUE',kind:'scheduled'}})),
+    IntakeLog:dailyIntake.map(data=>({data})),
+    ActivityLog:[...dailyAudit,...Array.from({length:65},(_,i)=>({event_id:'door'+i,patient_id:'ALL',event_type:'DOOR_OPEN',result:'SUCCESS'}))].map(data=>({data})),
+    Users:[],Devices:[],ImageIndex:[]
+  })[name]||[]});
+  tzNow_=()=> '2026-12-03 12:15:00';
+`);
+const restricted=JSON.parse(JSON.stringify(call('bootstrap("test")')));
+assert.deepEqual(restricted.dailyConfirmation.patients.map(x=>x.id),['P001']);
+assert.equal(restricted.dailyConfirmation.summary.total,4);
+assert.equal(restricted.dailyConfirmation.summary.confirmed,1);
+assert.ok(restricted.dailyConfirmation.slots.every(x=>x.patientId==='P001'));
+call("dailyRole='ADMIN'");
+const adminDaily=JSON.parse(JSON.stringify(call('bootstrap("test")')));
+assert.deepEqual(adminDaily.dailyConfirmation.patients.map(x=>x.id),['P001','P002']);
+assert.equal(adminDaily.dailyConfirmation.summary.total,5);
+assert.equal(adminDaily.activity.length,60);
+assert.equal(adminDaily.dailyConfirmation.summary.confirmed,1);
+assert.match(fs.readFileSync(path.join(__dirname,'..','modern-preview','index.html'),'utf8'),/href="#analytics"/);
+const startDaily=webClient.indexOf('function dailyConfirmationPanel(');
+const endDaily=webClient.indexOf('function dashboard()',startDaily);
+const panelContext={panel:(a,b)=>a+b,empty:x=>x,html:x=>String(x),kpi:(a,b,c)=>a+b+c,tbl:(a,b)=>b.join(''),tr:x=>x.join(' ')};
+vm.runInNewContext(webClient.slice(startDaily,endDaily)+'\nthis.daily=dailyConfirmationPanel;',panelContext);
+assert.match(panelContext.daily(restricted.dailyConfirmation,true,{role:'CAREGIVER'}),/25\.00%/);
+assert.doesNotMatch(panelContext.daily(restricted.dailyConfirmation,true,{role:'CAREGIVER'}),/P002/);
+assert.match(panelContext.daily(adminDaily.dailyConfirmation,true,{role:'ADMIN'}),/P002/);
+assert.match(panelContext.daily(undefined,false,{role:'ADMIN'}),/ไม่สามารถคำนวณเปอร์เซ็นต์ได้/);
+console.log('PASS: scoped ADMIN and CAREGIVER daily report + rendering, full intake audit independent of 60-event UI limit');

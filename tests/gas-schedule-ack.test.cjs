@@ -14,7 +14,7 @@ const grab=(a,b)=>{
   return source.slice(start,end);
 };
 const code=grab('function deviceScheduleSnapshot_(', 'function writeRow_(')+'\n'+
-  grab('function bootstrap(token)', 'function parseDateTime_(')+'\n'+
+  grab('function dailyConfirmationReport_(', 'function parseDateTime_(')+'\n'+
   grab('function postDevice_(e)', 'function doPost(');
 const now='2026-11-03 20:25:00';
 const state={
@@ -40,7 +40,7 @@ const sheet={
 const wrapRows=(rows)=>rows.map((data,i)=>({index:i+5,data}));
 const context={
  JSON,Date,Error,Array,Number,String,Map,Set,Object,Boolean,Math,isNaN,console,
- T4M:{tz:'Asia/Bangkok',cols:{Devices:4},patients:{P001:1,P002:2,P003:3}},
+ T4M:{tz:'Asia/Bangkok',meal:{2:'หลังอาหารเช้า'},cols:{Devices:4},patients:{P001:1,P002:2,P003:3}},
  sha_:v=>crypto.createHash('sha256').update(String(v)).digest('hex'),
  fixedShelf_:p=>({P001:1,P002:2,P003:3})[p]||null,
  schedulableMedicine_:m=>Boolean(m.active&&!m.demo&&m.kind!=='PRN'&&m.id),
