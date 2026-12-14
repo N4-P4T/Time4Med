@@ -255,3 +255,13 @@ assert.doesNotMatch(panelContext.daily(restricted.dailyConfirmation,true,{role:'
 assert.match(panelContext.daily(adminDaily.dailyConfirmation,true,{role:'ADMIN'}),/P002/);
 assert.match(panelContext.daily(undefined,false,{role:'ADMIN'}),/ไม่สามารถคำนวณเปอร์เซ็นต์ได้/);
 console.log('PASS: scoped ADMIN and CAREGIVER daily report + rendering, full intake audit independent of 60-event UI limit');
+
+const ringOutput=panelContext.daily(restricted.dailyConfirmation,false,{role:'CAREGIVER'});
+assert.match(ringOutput,/class="t4m-daily-ring"/);
+assert.match(ringOutput,/stroke-dasharray="25 100"/);
+assert.doesNotMatch(ringOutput,/P002/);
+const none={total:0,confirmed:0,waiting:0,unconfirmed:0,upcoming:0,percent:null};
+const noSchedule=panelContext.daily({date:'2026-12-14',summary:none,patients:[],slots:[]},false,{role:'ADMIN'});
+assert.match(noSchedule,/ไม่มีมื้อยาวันนี้/);
+assert.doesNotMatch(noSchedule,/stroke-dasharray|0\.00%/);
+console.log('PASS: daily percentage rings and no-schedule state');

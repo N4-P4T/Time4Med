@@ -279,3 +279,18 @@ a:focus-visible,button:focus-visible{outline-color:#37b8b3}
  .main-header.t21-topbar{background:rgba(250,255,252,.97)}
 }
 @media(prefers-reduced-motion:reduce){.sidebar-link{transition:none}}
+
+/* Daily confirmation rings — scoped to the existing authenticated statistics panel. */
+.t4m-daily-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;margin:12px 0 20px}
+.t4m-daily-card{border:1px solid #dce8e8;border-radius:18px;background:linear-gradient(160deg,#fff,#f3faf8);padding:16px;min-width:0;text-align:center}
+.t4m-daily-card h3{font-size:15px;color:var(--navy);margin:0;overflow-wrap:anywhere}
+.t4m-daily-subtitle{font-size:12px;color:var(--muted);margin:2px 0 8px}
+.t4m-daily-ring{width:min(100%,146px);aspect-ratio:1;position:relative;margin:10px auto;color:#126d70}
+.t4m-daily-ring svg{display:block;width:100%;height:100%}
+.t4m-ring-track{stroke:#dce9e7}.t4m-ring-fill{stroke:#179c76}
+.t4m-ring-value{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(19px,3vw,26px);font-variant-numeric:tabular-nums;line-height:1;font-weight:850}
+.t4m-daily-count{font-size:13px;font-weight:700;margin:4px 0 10px;color:var(--navy)}
+.t4m-daily-counts{margin:0;text-align:left;font-size:12px}
+.t4m-daily-counts div{display:flex;justify-content:space-between;gap:8px;border-top:1px solid #e5eeee;padding:5px 0}
+.t4m-daily-counts dt{color:#526b75}.t4m-daily-counts dd{margin:0;font-weight:750;font-variant-numeric:tabular-nums}
+@media(max-width:540px){.t4m-daily-grid{grid-template-columns:1fr}.t4m-daily-card{padding:12px}}
