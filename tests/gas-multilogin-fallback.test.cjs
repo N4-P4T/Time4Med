@@ -33,14 +33,21 @@ async function main(){
       const rel=u.pathname.slice('/Time4Med/'.length),local=path.resolve(root,rel.endsWith('/')?rel+'index.html':rel);
       if(!local.startsWith(root+path.sep))return route.abort();
       try{
-        const body=fs.readFileSync(local);
-        return route.fulfill({status:200,body,contentType:local.endsWith('.js')?'application/javascript':local.endsWith('.css')?'text/css':local.endsWith('.png')?'image/png':'text/html'});
+        let body=fs.readFileSync(local);
+        // Exercise retained iframe fallback code explicitly; production uses form POST.
+        // Change only served test fixture, never the deployed browser client.
+        if(local.endsWith('/gas-only.js')){
+          const source=body.toString('utf8');
+          assert.ok(source.includes('const FORM_RPC_ENABLED=true;'));
+          body=source.replace('const FORM_RPC_ENABLED=true;','const FORM_RPC_ENABLED=false;');
+        }
+        return route.fulfill({status:200,body,contentType:local.endsWith('.js')?'application/javascript; charset=utf-8':local.endsWith('.css')?'text/css; charset=utf-8':local.endsWith('.png')?'image/png':'text/html; charset=utf-8'});
       }catch(_){return route.fulfill({status:404,body:'missing'});}
     }
     return route.abort();
   });
-  await page.goto(GH+'/Time4Med/test-v021/',{waitUntil:'domcontentloaded'});
-  await page.waitForFunction(()=>document.querySelector('#gasConnectState')?.textContent==='เชื่อมต่อ Apps Script แล้ว',{timeout:18000});
+  await page.goto(GH+'/Time4Med/modern-preview/',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#gasConnectState')?.textContent==='เชื่อมต่อ Apps Script แล้ว',undefined,{timeout:18000});
   assert.deepEqual(calls,[null,'0'],'should only try default and authuser=0');
   assert.match(await page.locator('#gasStatus').innerText(),/เชื่อมต่อระบบสำเร็จ/);
   assert.equal(await page.locator('#time4medSecureBridge2').count(),1);
